@@ -10,15 +10,26 @@
 #   SPACEKIT_RELEASES_BASE=https://releases.spacekit.xyz
 #                          download from a mirror instead of GitHub (with VERSION)
 #
-# The installer checks the download against SHA256SUMS from the same release.
-# If minisign is installed it also checks SHA256SUMS.minisig against the
-# SpaceKit release key below, and refuses to install when that check fails.
+# Each release carries SHA384SUMS, signed offline with two SpaceKit release
+# keys: HSS/LMS (SHA-256/192, NIST SP 800-208) in SHA384SUMS.lms.sig and
+# ML-DSA-87 in SHA384SUMS.mldsa.json. The installer always checks the
+# download's SHA-384 against SHA384SUMS. A shell script can't verify LMS or
+# ML-DSA-87 itself, so:
+#   - when a `spacekit` CLI is already installed, the installer has it verify
+#     both signatures (`spacekit release verify-sums`, pinned keys below) and
+#     refuses to install if either check fails;
+#   - on a first install there is nothing to verify with yet: the download is
+#     trusted through HTTPS and SHA384SUMS, and the installer says so. Every
+#     later install or upgrade is signature-checked.
 set -eu
 
 REPO="spacekit-xyz/spacekit-releases"
-# minisign public key for SpaceKit releases. Placeholder until the release
-# key is generated; the signature check is skipped while it is empty.
-MINISIGN_PUBKEY=""
+# Release keys (pins). Set after the key ceremony; while either is empty the
+# signature check is skipped with a warning.
+#   SHA-384 of the LMS public key (release-lms.pub), 96 hex
+RELEASE_LMS_KEY_SHA384="${SPACEKIT_RELEASE_LMS_KEY_SHA384:-}"
+#   DID of the ML-DSA-87 release publisher key
+RELEASE_MLDSA_DID="${SPACEKIT_RELEASE_MLDSA_DID:-}"
 
 TOOL="${1:-}"
 case "$TOOL" in
@@ -73,20 +84,33 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 say "Downloading $asset"
 curl -fsSL -o "$tmp/$asset" "$base/$asset" || die "no build of $TOOL $VERSION for $target"
-curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || die "SHA256SUMS missing from $tag"
+curl -fsSL -o "$tmp/SHA384SUMS" "$base/SHA384SUMS" || die "SHA384SUMS missing from $tag"
 
-if [ -n "$MINISIGN_PUBKEY" ] && command -v minisign >/dev/null 2>&1; then
-  curl -fsSL -o "$tmp/SHA256SUMS.minisig" "$base/SHA256SUMS.minisig" || die "SHA256SUMS.minisig missing from $tag"
-  minisign -Vm "$tmp/SHA256SUMS" -P "$MINISIGN_PUBKEY" >/dev/null || die "signature check failed for SHA256SUMS"
-  say "Signature OK"
+# Release signatures, checked by an already-installed spacekit CLI.
+verifier="$(command -v spacekit 2>/dev/null || true)"
+if [ -n "$RELEASE_LMS_KEY_SHA384" ] && [ -n "$RELEASE_MLDSA_DID" ] && [ -n "$verifier" ] \
+   && "$verifier" release verify-sums --help >/dev/null 2>&1; then
+  for f in SHA384SUMS.lms.sig SHA384SUMS.mldsa.json release-lms.pub; do
+    curl -fsSL -o "$tmp/$f" "$base/$f" || die "$f missing from $tag"
+  done
+  "$verifier" release verify-sums "$tmp/SHA384SUMS" \
+    --lms-public-key "$tmp/release-lms.pub" --lms-pin "$RELEASE_LMS_KEY_SHA384" \
+    --lms-sig "$tmp/SHA384SUMS.lms.sig" \
+    --mldsa-sig "$tmp/SHA384SUMS.mldsa.json" --mldsa-did "$RELEASE_MLDSA_DID" \
+    --signatures-only >/dev/null || die "release signatures for $tag did not verify"
+  say "Release signatures OK (LMS + ML-DSA-87)"
+else
+  say "note: release signatures not checked (no spacekit CLI with release verify-sums, or no pinned keys);"
+  say "      the download is checked against SHA384SUMS over HTTPS only. After installing, run:"
+  say "      spacekit release verify-sums SHA384SUMS --lms-public-key release-lms.pub (see the release notes)"
 fi
 
-expected="$(grep " $asset\$" "$tmp/SHA256SUMS" | cut -d' ' -f1)"
-[ -n "$expected" ] || die "$asset is not listed in SHA256SUMS"
-if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "$tmp/$asset" | cut -d' ' -f1)"
+expected="$(grep " $asset\$" "$tmp/SHA384SUMS" | cut -d' ' -f1)"
+[ -n "$expected" ] || die "$asset is not listed in SHA384SUMS"
+if command -v sha384sum >/dev/null 2>&1; then
+  actual="$(sha384sum "$tmp/$asset" | cut -d' ' -f1)"
 else
-  actual="$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)"
+  actual="$(shasum -a 384 "$tmp/$asset" | cut -d' ' -f1)"
 fi
 [ "$expected" = "$actual" ] || die "checksum mismatch for $asset"
 

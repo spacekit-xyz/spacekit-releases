@@ -129,22 +129,16 @@ jobs:
           merge-multiple: true
       - name: Checksums
         working-directory: dist
-        run: ls *.tar.gz *.zip | LC_ALL=C sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS
-      - name: minisign
-        working-directory: dist
-        env:
-          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
-          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        # SHA384SUMS is what the release keys sign (offline, LMS + ML-DSA-87).
+        # SHA256SUMS exists only for the Homebrew formula.
         run: |
-          sudo apt-get install -y minisign
-          printf '%s' "$MINISIGN_KEY" > "$RUNNER_TEMP/minisign.key"
-          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$RUNNER_TEMP/minisign.key" -m SHA256SUMS -t "$TOOL $VERSION"
-          rm "$RUNNER_TEMP/minisign.key"
+          ls *.tar.gz *.zip | LC_ALL=C sort | xargs sha384sum > SHA384SUMS && cat SHA384SUMS
+          ls *.tar.gz *.zip | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
       - uses: sigstore/cosign-installer@v3
       - name: cosign
         working-directory: dist
         run: |
-          for f in *.tar.gz *.zip SHA256SUMS; do
+          for f in *.tar.gz *.zip SHA384SUMS; do
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
           done
       - uses: actions/create-github-app-token@v1
@@ -165,8 +159,10 @@ jobs:
 
           MCP: \`claude mcp add growformer -- gf-system1 mcp --dir ~/brains\`
 
-          Verify: \`sha256sum -c SHA256SUMS --ignore-missing\`, and \`minisign -Vm SHA256SUMS -P <key in install.sh>\`.
+          Verify: \`sha384sum -c SHA384SUMS --ignore-missing\`, then the release signatures with an installed spacekit CLI: \`spacekit release verify-sums SHA384SUMS --lms-public-key release-lms.pub\` (pins in install.sh).
           EOF
+          # A draft: SHA384SUMS is signed offline (LMS + ML-DSA-87) and the
+          # signatures are uploaded before the release is published.
           gh release create "gf-system1-v$VERSION" dist/* \
-            --repo spacekit-xyz/spacekit-releases \
+            --repo spacekit-xyz/spacekit-releases --draft \
             --title "gf-system1 $VERSION" --notes-file notes.md
