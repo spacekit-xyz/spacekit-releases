@@ -6,7 +6,8 @@ repository.
 | Tool | What it is | License |
 | --- | --- | --- |
 | `gf-system1` | System 1 decision brain: CLI and MCP server for building, training and serving small decision brains on CPU | Apache-2.0 (LICENSE inside each archive) |
-| `spacekit` | SpaceKit command line interface | SpaceKit EULA (coming with the first CLI release) |
+| `spacekit` | SpaceKit command line interface | SpaceKit EULA (to be published) |
+| `spacekit-nodes` | Storage, compute and messaging nodes | SpaceKit EULA (to be published) |
 
 ## Install
 
@@ -46,20 +47,6 @@ SPACEKIT_RELEASE_LMS_KEY_SHA384=<pin> SPACEKIT_RELEASE_MLDSA_DID=<did> \
 it also has it verify both signatures before installing anything; a first
 install relies on HTTPS and SHA384SUMS and says so. `SHA256SUMS` is published
 only for the Homebrew formula.
-
-## Publishing a release
-
-CI builds the archives and opens a **draft** release with `SHA384SUMS`. The
-signatures are made offline by the holder of the release keys (spacekit-core
-`docs/RELEASE_SIGNING.md`):
-
-```sh
-spacekit release lms sign SHA384SUMS --private-state release-lms.state --out SHA384SUMS.lms.sig
-spacekit release mldsa sign SHA384SUMS --key release-publisher.json --out SHA384SUMS.mldsa.json
-```
-
-Upload `SHA384SUMS.lms.sig`, `SHA384SUMS.mldsa.json` and `release-lms.pub` to
-the draft, then publish it.
 
 ## Release tags
 
