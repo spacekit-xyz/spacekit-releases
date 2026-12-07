@@ -27,9 +27,9 @@ REPO="spacekit-xyz/spacekit-releases"
 # Release keys (pins). Set after the key ceremony; while either is empty the
 # signature check is skipped with a warning.
 #   SHA-384 of the LMS public key (release-lms.pub), 96 hex
-RELEASE_LMS_KEY_SHA384="${SPACEKIT_RELEASE_LMS_KEY_SHA384:-}"
+RELEASE_LMS_KEY_SHA384="${SPACEKIT_RELEASE_LMS_KEY_SHA384:-f8375f7eba2af1d1b2b930ad0ae2efb77eba4fe11d8ce5f46276e59240b91ca239e81d4449f833a3b8af17ee14df4561}"
 #   DID of the ML-DSA-87 release publisher key
-RELEASE_MLDSA_DID="${SPACEKIT_RELEASE_MLDSA_DID:-}"
+RELEASE_MLDSA_DID="${SPACEKIT_RELEASE_MLDSA_DID:-did:spacekit:681ba0ab692b554676209d417bf37f484a45b2ff}"
 
 TOOL="${1:-}"
 case "$TOOL" in
