@@ -7,6 +7,7 @@ repository.
 | --- | --- | --- |
 | `gf-system1` | System 1 decision brain: CLI and MCP server for building, training and serving small decision brains on CPU | Apache-2.0 (LICENSE inside each archive) |
 | `spacekit` | SpaceKit command line interface | SpaceKit EULA (coming with the first CLI release) |
+| SpaceKit Desktop | The SpaceKit app for macOS, Windows and Linux | SpaceKit EULA |
 
 ## Install
 
@@ -27,6 +28,37 @@ Windows: download `gf-system1-<version>-x86_64-pc-windows-msvc.zip` from
 ```sh
 claude mcp add growformer -- gf-system1 mcp --dir ~/brains
 ```
+
+## SpaceKit Desktop
+
+Installers are attached to releases tagged `desktop-v<version>`, with the same
+file names every time:
+
+| Platform | File |
+| --- | --- |
+| macOS (Apple silicon and Intel) | `SpaceKit-Desktop-macos-universal.dmg` |
+| Windows 10/11 (x64) | `SpaceKit-Desktop-windows-x64-setup.exe` |
+| Linux (x86_64) | `SpaceKit-Desktop-linux-x86_64.AppImage`, `SpaceKit-Desktop-linux-amd64.deb` |
+
+Download links have the form
+
+```
+https://github.com/spacekit-xyz/spacekit-releases/releases/download/desktop-v<version>/<file>
+```
+
+`/releases/latest/download/…` is not used: this repo holds several tools, so
+"latest" can be another tool's release. Sites link to a version instead:
+spacekit.xyz sets `VITE_DESKTOP_DOWNLOAD_URL` to
+`https://github.com/spacekit-xyz/spacekit-releases/releases/download/desktop-v<version>`
+and appends the file name, and that setting moves to each new version when it
+is published. Each release also carries `desktop-latest.json` (version, base
+URL, file names and SHA-384) for tools that want to look the newest one up.
+
+The installers are built by SpaceKit Desktop's own CI
+(`ci/spacekit-os/release-desktop.yml`, which goes in spacekit-os). A tag build
+refuses to publish unsigned installers (Apple Developer ID and notarization,
+Windows code signing); the release is a draft until its `SHA384SUMS` is
+signed offline, like every release here.
 
 ## Verify a download
 
@@ -64,4 +96,4 @@ the draft, then publish it.
 ## Release tags
 
 One repo holds several tools, so tags carry the tool name:
-`gf-system1-v0.1.0`, `spacekit-v0.1.0`.
+`gf-system1-v0.1.0`, `spacekit-v0.1.0`, `desktop-v0.1.3`.

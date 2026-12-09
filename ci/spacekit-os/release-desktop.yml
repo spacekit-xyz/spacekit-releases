@@ -1,0 +1,246 @@
+# Release SpaceKit Desktop to spacekit-xyz/spacekit-releases.
+#
+# Goes in spacekit-os as .github/workflows/release-desktop.yml (it replaces the
+# draft-release step of release.yml, which publishes into the private
+# spacekit-os repo where nobody outside can download).
+#
+# Trigger: push a tag desktop-v<version>, e.g. desktop-v0.1.3, whose version
+# matches package.json and src-tauri/tauri.conf.json. workflow_dispatch builds
+# without publishing (a dry run).
+#
+# What lands in spacekit-releases, as a DRAFT release `desktop-v<version>`:
+#   stable names (what spacekit.xyz links to):
+#     SpaceKit-Desktop-macos-universal.dmg
+#     SpaceKit-Desktop-windows-x64-setup.exe
+#     SpaceKit-Desktop-linux-x86_64.AppImage
+#     SpaceKit-Desktop-linux-amd64.deb
+#   SHA384SUMS (signed offline, LMS + ML-DSA-87, like every release here),
+#   SHA256SUMS, a Sigstore bundle per file, desktop-latest.json and notes.
+# The release is published by hand after the offline signatures are uploaded.
+#
+# Needs, in spacekit-os's settings:
+#   environment "release"     with Astor as required reviewer (the publish job
+#                             waits for that approval before anything leaves CI)
+#   RELEASES_APP_ID / RELEASES_APP_KEY
+#                             a GitHub App installed only on spacekit-releases,
+#                             contents: write
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID   (macOS sign + notarize)
+#   WINDOWS_* (when a code-signing certificate exists; see docs/RELEASE_SIGNING.md)
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD (updater)
+# Without the Apple and Windows secrets the installers are unsigned: macOS
+# Gatekeeper and Windows SmartScreen warn. `require_signed` (below) stops a
+# public release from going out unsigned.
+name: release-desktop
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (dry run, nothing is published)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # A tag build refuses to publish installers that aren't signed. A dry run
+  # (workflow_dispatch) builds unsigned installers for testing.
+  REQUIRE_SIGNED: ${{ github.ref_type == 'tag' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#desktop-v}"; else v="${{ inputs.version }}"; fi
+          pkg="$(node -p 'require("./package.json").version')"
+          conf="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          [ "$v" = "$pkg" ] || { echo "tag $v != package.json $pkg"; exit 1; }
+          [ "$v" = "$conf" ] || { echo "tag $v != tauri.conf.json $conf"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { platform: macos-latest,  name: macos,   args: "--target universal-apple-darwin", rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+          - { platform: ubuntu-22.04,  name: linux,   args: "", rust_targets: "" }
+          - { platform: windows-latest, name: windows, args: "", rust_targets: "" }
+    runs-on: ${{ matrix.platform }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: spacekit-web/spacekit-os
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: spacekit-web/spacekit-os
+      - name: Check out spacekit-core (SDK and runtime)
+        uses: actions/checkout@v5
+        with:
+          repository: spacekit-xyz/spacekit-core
+          ref: main
+          path: spacekit-core
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install -g npm@11
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: spacekit-web/spacekit-os/src-tauri -> target
+      - name: npm scripts use bash on Windows
+        if: runner.os == 'Windows'
+        run: |
+          npm config set script-shell "C:\\Program Files\\Git\\bin\\bash.exe"
+          echo 'OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
+      - name: Add prebuilt WASM assets to spacekit-js
+        working-directory: ${{ github.workspace }}
+        run: cp -R spacekit-web/spacekit-os/vendor/spacekit-js-assets/. spacekit-core/runtimes/spacekit-js/
+      - name: Build the SDK and runtime from spacekit-core
+        working-directory: spacekit-core
+        run: |
+          (cd runtimes/spacekit-js && npm install --no-audit --no-fund && npm run build)
+          (cd sdks/spacekit-sdk && npm install --no-audit --no-fund && npm run build)
+      - run: npm ci
+      - run: cp .env.production.example .env.production
+      - name: Signing secrets
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID \
+                      APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            value="${!name}"
+            [ -z "$value" ] && continue
+            { echo "$name<<__SECRET_EOF__"; echo "$value"; echo "__SECRET_EOF__"; } >> "$GITHUB_ENV"
+          done
+      - name: Refuse unsigned public builds
+        if: env.REQUIRE_SIGNED == 'true'
+        run: bash scripts/check-release-signing.sh
+      - name: Stop XProtect scans during DMG creation
+        if: runner.os == 'macOS'
+        run: |
+          sudo pkill -9 XProtect >/dev/null 2>&1 || true
+          sudo pkill -9 XprotectService >/dev/null 2>&1 || true
+      # Build only: no tagName, so tauri-action creates no release here.
+      - name: Build installers
+        uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: spacekit-web/spacekit-os
+          args: ${{ matrix.args }}
+      - name: Stable names
+        working-directory: ${{ github.workspace }}
+        run: |
+          b=spacekit-web/spacekit-os/src-tauri/target
+          mkdir -p dist
+          case "${{ matrix.name }}" in
+            macos)
+              cp "$(ls $b/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)" dist/SpaceKit-Desktop-macos-universal.dmg ;;
+            linux)
+              cp "$(ls $b/release/bundle/appimage/*.AppImage | head -1)" dist/SpaceKit-Desktop-linux-x86_64.AppImage
+              cp "$(ls $b/release/bundle/deb/*.deb | head -1)" dist/SpaceKit-Desktop-linux-amd64.deb ;;
+            windows)
+              cp "$(ls $b/release/bundle/nsis/*-setup.exe | head -1)" dist/SpaceKit-Desktop-windows-x64-setup.exe ;;
+          esac
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: dist/*
+
+  publish:
+    needs: [version, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write   # cosign keyless signing
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: desktop-v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and latest manifest
+        working-directory: dist
+        run: |
+          files="$(ls SpaceKit-Desktop-* | LC_ALL=C sort)"
+          echo "$files" | xargs sha384sum > SHA384SUMS
+          echo "$files" | xargs sha256sum > SHA256SUMS
+          base="https://github.com/spacekit-xyz/spacekit-releases/releases/download/$TAG"
+          {
+            printf '{\n  "tool": "spacekit-desktop",\n  "version": "%s",\n  "tag": "%s",\n  "base": "%s",\n  "assets": {\n' "$VERSION" "$TAG" "$base"
+            first=1
+            for f in $files; do
+              h="$(sha384sum "$f" | cut -d' ' -f1)"
+              [ $first = 1 ] || printf ',\n'
+              printf '    "%s": { "url": "%s/%s", "sha384": "%s" }' "$f" "$base" "$f" "$h"
+              first=0
+            done
+            printf '\n  }\n}\n'
+          } > desktop-latest.json
+          cat SHA384SUMS desktop-latest.json
+      - uses: sigstore/cosign-installer@v3
+      - name: cosign
+        working-directory: dist
+        run: |
+          for f in SpaceKit-Desktop-* SHA384SUMS; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ secrets.RELEASES_APP_ID }}
+          private-key: ${{ secrets.RELEASES_APP_KEY }}
+          owner: spacekit-xyz
+          repositories: spacekit-releases
+      - name: Draft release in spacekit-releases
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          cat > notes.md <<EOF
+          SpaceKit Desktop $VERSION.
+
+          - macOS (Apple silicon and Intel): SpaceKit-Desktop-macos-universal.dmg
+          - Windows 10/11 (x64): SpaceKit-Desktop-windows-x64-setup.exe
+          - Linux (x86_64): SpaceKit-Desktop-linux-x86_64.AppImage or SpaceKit-Desktop-linux-amd64.deb
+
+          Joining a HALO: open the invite link and choose "Open in SpaceKit Desktop", or paste the link into Join a HALO.
+
+          Verify: \`sha384sum -c SHA384SUMS --ignore-missing\` (macOS: \`shasum -a 384 -c\`), then the release signatures with an installed spacekit CLI: \`spacekit release verify-sums SHA384SUMS --lms-public-key release-lms.pub\` (pins in install.sh).
+          EOF
+          # A draft: SHA384SUMS is signed offline (LMS + ML-DSA-87) and the
+          # signatures are uploaded before the release is published. Not
+          # marked "latest": the repo holds several tools.
+          gh release create "$TAG" dist/* \
+            --repo spacekit-xyz/spacekit-releases --draft --latest=false \
+            --title "SpaceKit Desktop $VERSION" --notes-file notes.md
