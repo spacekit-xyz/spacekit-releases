@@ -39,8 +39,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build (dry run, nothing is published)"
+        description: "Version to build (dry run unless unsigned_draft is on)"
         required: true
+      unsigned_draft:
+        description: "Also open an UNSIGNED test build as a DRAFT release in spacekit-releases (never published by this workflow)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -176,7 +180,9 @@ jobs:
 
   publish:
     needs: [version, build]
-    if: github.ref_type == 'tag'
+    # Tags publish signed installers as a draft. A manual run with
+    # unsigned_draft opens an unsigned test build, also only as a draft.
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.unsigned_draft)
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -185,6 +191,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       TAG: desktop-v${{ needs.version.outputs.version }}
+      UNSIGNED: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -230,6 +237,11 @@ jobs:
           cat > notes.md <<EOF
           SpaceKit Desktop $VERSION.
 
+          EOF
+          if [ "$UNSIGNED" = true ]; then
+            printf '%s\n\n' "**Unsigned test build.** On a Mac, right-click the app → Open. On Windows, More info → Run anyway." >> notes.md
+          fi
+          cat >> notes.md <<EOF
           - macOS (Apple silicon and Intel): SpaceKit-Desktop-macos-universal.dmg
           - Windows 10/11 (x64): SpaceKit-Desktop-windows-x64-setup.exe
           - Linux (x86_64): SpaceKit-Desktop-linux-x86_64.AppImage or SpaceKit-Desktop-linux-amd64.deb
@@ -241,6 +253,9 @@ jobs:
           # A draft: SHA384SUMS is signed offline (LMS + ML-DSA-87) and the
           # signatures are uploaded before the release is published. Not
           # marked "latest": the repo holds several tools.
+          title="SpaceKit Desktop $VERSION"
+          [ "$UNSIGNED" = true ] && title="$title (unsigned test build)"
+          # Always --draft: this workflow never publishes, signed or not.
           gh release create "$TAG" dist/* \
             --repo spacekit-xyz/spacekit-releases --draft --latest=false \
-            --title "SpaceKit Desktop $VERSION" --notes-file notes.md
+            --title "$title" --notes-file notes.md
