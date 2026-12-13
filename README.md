@@ -20,6 +20,13 @@ curl -fsSL https://raw.githubusercontent.com/spacekit-xyz/spacekit-releases/main
 A specific version: `VERSION=0.1.0 sh install.sh gf-system1`. Another folder:
 `INSTALL_DIR=/usr/local/bin`.
 
+The `spacekit` archive also carries the node programs that `spacekit network up`
+starts (`spacekit-storage-node`, `spacekit-messaging-http`,
+`spacekit-compute-node`); the installer puts them in `~/.spacekit/bin`
+(`NODE_DIR` to change it), where the CLI and SpaceKit OS look for them. Package
+them as extra files: `scripts/package.sh spacekit <version> <target> spacekit
+<out> spacekit-storage-node spacekit-messaging-http spacekit-compute-node LICENSE`.
+
 Windows: download `gf-system1-<version>-x86_64-pc-windows-msvc.zip` from
 [Releases](https://github.com/spacekit-xyz/spacekit-releases/releases).
 
