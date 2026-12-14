@@ -7,6 +7,11 @@
 # Options (environment variables):
 #   VERSION=0.1.0          install that version instead of the newest release
 #   INSTALL_DIR=~/bin      where to put the binary (default: ~/.local/bin)
+#   NODE_DIR=~/.spacekit/bin
+#                          spacekit only: where to put the node programs that ship
+#                          with it (storage, messaging HTTP, compute). The CLI and
+#                          SpaceKit OS look there, so Local mode works without
+#                          shell setup.
 #   SPACEKIT_RELEASES_BASE=https://releases.spacekit.xyz
 #                          download from a mirror instead of GitHub (with VERSION)
 #
@@ -119,6 +124,20 @@ dir="${INSTALL_DIR:-$HOME/.local/bin}"
 mkdir -p "$dir"
 install -m 0755 "$tmp/$TOOL-$VERSION-$target/$TOOL" "$dir/$TOOL"
 say "Installed $TOOL $VERSION to $dir/$TOOL"
+
+# The spacekit archive may also carry the node programs `spacekit network up`
+# starts. They go to ~/.spacekit/bin, the first place the CLI looks after its
+# SPACEKIT_*_BIN variables (desktop apps don't read shell profiles).
+if [ "$TOOL" = "spacekit" ]; then
+  node_dir="${NODE_DIR:-$HOME/.spacekit/bin}"
+  for node in spacekit-storage-node spacekit-messaging-http spacekit-compute-node; do
+    src="$tmp/$TOOL-$VERSION-$target/$node"
+    [ -f "$src" ] || continue
+    mkdir -p "$node_dir"
+    install -m 0755 "$src" "$node_dir/$node"
+    say "Installed $node to $node_dir/$node"
+  done
+fi
 
 case ":$PATH:" in
   *":$dir:"*) ;;
